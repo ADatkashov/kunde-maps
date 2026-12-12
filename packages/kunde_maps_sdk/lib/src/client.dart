@@ -202,6 +202,19 @@ class MapsClient {
     return placesFrom(payload['results']);
   }
 
+  /// Reverse geocoding: the nearest indexed address to [point], or null when
+  /// the platform knows no address there (404 `address_not_found`).
+  Future<MapPlace?> reverse(GeoPoint point, String language) async {
+    final payload = await get(
+      endpoint(config.searchUrl, '/v1/reverse', {
+        'lat': point.lat.toStringAsFixed(6),
+        'lon': point.lon.toStringAsFixed(6),
+        'lang': language,
+      }),
+    );
+    return MapPlace(payload['place'] as Json);
+  }
+
   Future<List<String>> categories() async {
     final payload = await get(endpoint(config.searchUrl, '/v1/categories'));
     return (payload['categories'] as List)

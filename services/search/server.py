@@ -71,6 +71,25 @@ def _fts_rows(connection, tokens, limit, version=2):
     ).fetchall()
 
 
+def _fts_rows_near(connection, tokens, limit, version, center):
+    """Same FTS match, restricted to a box around the search centre (~55 km).
+
+    Retrieval must be geo-aware: the global pool is ordered by importance, and every address row shares one
+    importance tier, so with hundreds of equal "Сатпаева 24" rows nationwide the correct one near the user can be
+    cut by the pool limit before proximity scoring ever sees it (verified live on DEV, 2026-12-13).
+    """
+    expression = " AND ".join('skel : "' + token + '"*' for token in tokens)
+    extra = "p.osm_id, p.category, p.subtype" if version >= 3 else "'' AS osm_id, '' AS category, '' AS subtype"
+    lat, lon = center
+    return connection.execute(
+        f"""SELECT p.id, p.name, p.name_ru, p.name_kk, p.name_en, p.alt, p.kind, p.lat, p.lon, p.importance, {extra}
+           FROM places_fts f JOIN places p ON p.id = f.rowid
+           WHERE places_fts MATCH ? AND p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?
+           ORDER BY p.importance DESC, bm25(places_fts) LIMIT ?""",
+        (expression, lat - 0.5, lat + 0.5, lon - 0.75, lon + 0.75, limit),
+    ).fetchall()
+
+
 def _edit_distance_at_most_one(a, b):
     if a == b:
         return True
@@ -104,6 +123,30 @@ def _search_v2(connection, db_path, query, limit, lang, center, version=2):
     # House-number queries match many equal-importance rows across the country: look at more of them so proximity can pick.
     pool = ADDRESS_CANDIDATES if any(any(ch.isdigit() for ch in t) for t in tokens) else CANDIDATES
     rows = list(_fts_rows(connection, search_tokens, pool, version))
+    if center is not None:
+        seen_ids = {row["id"] for row in rows}
+        for row in _fts_rows_near(connection, search_tokens, pool, version, center):
+            if row["id"] not in seen_ids:
+                rows.append(row)
+    if not rows and len(search_tokens) > 2:
+        # A typed city name ('Сатпаева 24 Алматы') matches nothing when address rows carry no locality token:
+        # retry without one non-numeric token (last first, at most three tries) and score by the reduced query.
+        droppable = [i for i, t in enumerate(search_tokens) if not any(ch.isdigit() for ch in t)]
+        for index in droppable[::-1][:3]:
+            reduced = search_tokens[:index] + search_tokens[index + 1:]
+            if len(reduced) < 1:
+                continue
+            rows = list(_fts_rows(connection, reduced, pool, version))
+            if center is not None:
+                seen_ids = {row["id"] for row in rows}
+                for row in _fts_rows_near(connection, reduced, pool, version, center):
+                    if row["id"] not in seen_ids:
+                        rows.append(row)
+            if rows:
+                search_tokens = reduced
+                full = " ".join(reduced)
+                core_full = " ".join(addresses.core_tokens(reduced))
+                break
     names_of = lambda row: [row["name"], row["name_ru"], row["name_kk"], row["name_en"]] + (row["alt"] or "").split(";")
     skeletons_of = {row["id"]: [sk for sk in (textnorm.skeleton(n) for n in names_of(row) if n) if sk] for row in rows}
     # Typo tolerance without a second index: when nothing matches exactly, also try the query without its last
@@ -176,6 +219,37 @@ def search(db_path, query, limit=DEFAULT_LIMIT, lang="ru", center=None):
         connection.close()
 
 
+def reverse(db_path, lat, lon, lang="ru"):
+    """Nearest indexed address to a point (reverse geocoding), or None when nothing is known within ~3 km.
+
+    Honest by construction: the returned point is the address row's own coordinates, `approximate` stays visible via
+    the row itself, and an empty answer is reported as such (404) instead of an invented street.
+    """
+    connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        version = _schema_version(connection)
+        for delta in (0.003, 0.03):  # ~300 m, then ~3 km
+            rows = connection.execute(
+                "SELECT id, name, name_ru, name_kk, name_en, kind, lat, lon, address FROM places "
+                "WHERE kind = 'address' AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? LIMIT 50",
+                (lat - delta, lat + delta, lon - delta, lon + delta),
+            ).fetchall()
+            if rows:
+                row = min(rows, key=lambda r: _distance_km(lat, lon, r["lat"], r["lon"]))
+                item = {k: row[k] for k in ("id", "name", "name_ru", "name_kk", "name_en", "kind", "lat", "lon")}
+                if row["address"]:
+                    item["address"] = row["address"]
+                if version >= 3:
+                    locality = addresses.locality(connection, db_path, row["lat"], row["lon"], lang)
+                    if locality:
+                        item["locality"] = locality
+                return item
+        return None
+    finally:
+        connection.close()
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 15  # drop stalled/slowloris connections instead of holding a thread forever
     _code = 0
@@ -217,10 +291,10 @@ class Handler(BaseHTTPRequestHandler):
             self._debug_client()
             return "metrics"
         is_places = parsed.path in ("/v1/places", "/v1/categories") or parsed.path.startswith("/v1/places/")
-        if parsed.path != "/v1/search" and not is_places:
+        if parsed.path not in ("/v1/search", "/v1/reverse") and not is_places:
             self.reply(404, {"error": "not_found"})
             return "other"
-        route = "places" if is_places else "search"
+        route = "places" if is_places else ("reverse" if parsed.path == "/v1/reverse" else "search")
         ip = client_ip(self.headers.get("X-Forwarded-For"), self.client_address[0], TRUSTED_HOPS)
         presented = self.headers.get("X-API-Key")
         if presented is not None:
@@ -236,6 +310,9 @@ class Handler(BaseHTTPRequestHandler):
         if not allowed:
             METRICS.incr("rate_limited")
             self.reply(429, {"error": "rate_limited", "retry_after": retry_after}, {"Retry-After": str(retry_after)})
+            return route
+        if parsed.path == "/v1/reverse":
+            self._reverse(parsed)
             return route
         if is_places:
             self._places(parsed)
@@ -277,6 +354,40 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error:
             self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
         return "search"
+
+    def _reverse(self, parsed):
+        """Reverse geocoding: the nearest indexed address to a point. Same quotas/protection as search."""
+        if not DB_PATH.is_file():
+            self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
+            return
+        params = parse_qs(parsed.query)
+        lang = params.get("lang", ["ru"])[0]
+        if lang not in LANGS:
+            self.reply(400, {"error": "lang_must_be_ru_kk_or_en"})
+            return
+        try:
+            lat = float(params["lat"][0])
+            lon = float(params["lon"][0])
+        except (KeyError, ValueError, IndexError):
+            self.reply(400, {"error": "lat_lon_must_be_valid_coordinates"})
+            return
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not (math.isfinite(lat) and math.isfinite(lon)):
+            self.reply(400, {"error": "lat_lon_must_be_valid_coordinates"})
+            return
+        try:
+            with GATE:
+                place = reverse(DB_PATH, lat, lon, lang)
+        except BusyError:
+            METRICS.incr("busy")
+            self.reply(503, {"error": "busy"}, {"Retry-After": "1"})
+            return
+        except sqlite3.Error:
+            self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
+            return
+        if place is None:
+            self.reply(404, {"error": "address_not_found"})
+        else:
+            self.reply(200, {"place": place})
 
     def _places(self, parsed):
         """Places API (index schema v3): viewport, nearby, details, categories. Parameters are validated, never logged."""

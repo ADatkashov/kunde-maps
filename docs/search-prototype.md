@@ -203,3 +203,25 @@ About 1.37 M OSM address points (`addr:street` + `addr:housenumber`) are indexed
   grid (~0.15 s), later requests ~0.
 - Not solved: queries that include a city ("Абая 150 Алматы") because address rows have no city token; real admin boundaries would need the OSM
   boundary relations in the index build.
+
+## Geo-aware retrieval, city tokens, reverse geocoding (2026-12-13)
+
+Verified live against the DEV index and fixed:
+
+- **Geography-blind pool cut.** The 1500-candidate pool was ordered by importance only; every address row shares
+  importance 40, so for a common street+number ("Сатпаева 24") the Almaty row lost the pool entirely — even with
+  `lat`/`lon` at the exact building — because proximity only rescored rows that survived retrieval. Retrieval now
+  additionally fetches the same FTS match restricted to a ±0.5°/±0.75° box around the centre and merges it before
+  scoring (`_fts_rows_near`). kk query found the row at rank 4 while the ru query missed it; now both surface it.
+- **City name in the query.** Address rows carried no locality token, so "Сатпаева 24 Алматы" returned zero.
+  Two layers: new indexes add `addr:city` to the FTS skeleton (`build_index.py`), and the server falls back to
+  retrying without one non-numeric token when nothing matched (works with already-deployed indexes, no rebuild
+  needed). Real admin boundaries are still not modelled.
+- **Reverse geocoding.** `GET /v1/reverse?lat=&lon=&lang=` returns the nearest indexed address (bbox search at
+  ~300 m, widening to ~3 km) as `{place: {..., locality}}`, or `404 address_not_found`. Same rate limits and
+  API-key quotas as search; invalid coordinates/lang are 400. The Flutter SDK exposes it as
+  `PlaceSearch.reverse` (404 → `null`). The response point is the address row's own coordinates — a building
+  centroid for way buildings, not an entrance (entrances still need `entrance=*` points in the extract).
+- Regression coverage: `test_search.test_geo_pool_finds_near_address_among_many_same_name_rows`,
+  `test_city_name_in_query_*`, `test_reverse_returns_nearest_address_and_locality`,
+  `test_http.test_reverse_endpoint`, SDK `reverse` in `sdk_test.dart`.
