@@ -404,6 +404,85 @@ void main() {
       },
     );
 
+    test(
+      'offline tile store downloads atomically with progress; failures leave nothing',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('offline_store');
+        addTearDown(() => dir.delete(recursive: true));
+        final store = OfflineTileStore(
+          directory: dir,
+          client: MockClient((request) async {
+            if (request.url.path.endsWith('bad.pmtiles')) {
+              return http.Response('nope', 503);
+            }
+            return http.Response.bytes(List.filled(2048, 7), 200);
+          }),
+        );
+        final progress = <double>[];
+        final file = await store.download(
+          'https://tiles.test/kazakhstan.pmtiles',
+          'kazakhstan.pmtiles',
+          onProgress: progress.add,
+        );
+        expect(await file.length(), 2048);
+        expect(progress.last, 1.0);
+        expect(await store.isDownloaded('kazakhstan.pmtiles'), isTrue);
+        expect(store.tileUrlFor('kazakhstan.pmtiles'), startsWith('file://'));
+        expect(await File('${file.path}.part').exists(), isFalse);
+
+        await expectLater(
+          store.download('https://tiles.test/bad.pmtiles', 'bad.pmtiles'),
+          throwsA(isA<MapsException>()),
+        );
+        expect(await store.isDownloaded('bad.pmtiles'), isFalse);
+        expect(() => store.tileFile('../evil.pmtiles'), throwsArgumentError);
+        expect(await store.delete('kazakhstan.pmtiles'), 2048);
+        expect(await store.isDownloaded('kazakhstan.pmtiles'), isFalse);
+      },
+    );
+
+    test('config accepts a local file tile URL but keeps APIs HTTPS-only', () {
+      MapsConfig withTile(String tileUrl) => MapsConfig(
+        environment: MapsEnvironment.dev,
+        searchUrl: 'https://search.test',
+        routingUrl: 'https://routing.test',
+        tileUrl: tileUrl,
+        webUrl: 'https://web.test',
+      );
+      expect(
+        withTile('file:///data/kazakhstan.pmtiles').tileUrl,
+        contains('file://'),
+      );
+      expect(
+        () => withTile('http://tiles.test/k.pmtiles'),
+        throwsFormatException,
+      );
+      expect(
+        () => MapsConfig(
+          environment: MapsEnvironment.dev,
+          searchUrl: 'file:///tmp/x',
+          routingUrl: 'https://routing.test',
+          tileUrl: 'https://tiles.test/k.pmtiles',
+          webUrl: 'https://web.test',
+        ),
+        throwsFormatException,
+      );
+    });
+
+    // Plain test (not testWidgets): rootBundle asset IO never completes under fake async.
+    test('nativeStyle points at the local PMTiles file offline', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final config = MapsConfig(
+        environment: MapsEnvironment.dev,
+        searchUrl: 'https://search.test',
+        routingUrl: 'https://routing.test',
+        tileUrl: 'file:///data/kazakhstan.pmtiles',
+        webUrl: 'https://web.test',
+      );
+      final style = await nativeStyle(config, false, 'ru');
+      expect(style, contains('pmtiles:///data/kazakhstan.pmtiles'));
+    });
+
     test('disabled features throw before any request is made', () async {
       var calls = 0;
       final off = clientFor((_) async {

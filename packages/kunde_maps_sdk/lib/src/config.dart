@@ -44,9 +44,10 @@ class MapsConfig {
     this.requestTimeout = const Duration(seconds: 35),
     this.language = 'ru',
   }) {
-    for (final value in [searchUrl, routingUrl, tileUrl, webUrl]) {
+    for (final value in [searchUrl, routingUrl, webUrl]) {
       secureUrl(value);
     }
+    secureTileUrl(tileUrl);
     if (!supportedLanguages.contains(language)) {
       throw ArgumentError.value(language, 'language', 'ru, kk or en');
     }
@@ -113,6 +114,16 @@ Uri secureUrl(String value) {
     throw const FormatException('HTTPS URL required');
   }
   return uri;
+}
+
+/// Parses a tile URL: HTTPS (hosted PMTiles, range-read by MapLibre) or an
+/// absolute `file://` path (a PMTiles archive downloaded to the device for
+/// offline use — see OfflineTileStore). Anything else is rejected.
+Uri secureTileUrl(String value) {
+  final uri = Uri.parse(value);
+  if (uri.scheme == 'https') return secureUrl(value);
+  if (uri.scheme == 'file' && uri.path.startsWith('/')) return uri;
+  throw const FormatException('HTTPS or file:// tile URL required');
 }
 
 /// Optional hook for non-personal runtime facts (hosts, status codes,

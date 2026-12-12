@@ -39,7 +39,11 @@ Future<String> nativeStyle(
       : 'packages/kunde_maps_sdk/assets/style.json';
   final style = jsonDecode(await rootBundle.loadString(path)) as Json;
   final source = (style['sources'] as Json)['kunde'] as Json;
-  source['url'] = 'pmtiles://${secureUrl(config.tileUrl)}';
+  final tile = secureTileUrl(config.tileUrl);
+  // Hosted: pmtiles://https://host/file.pmtiles. Local file: pmtiles:///abs/path (triple slash).
+  source['url'] = tile.scheme == 'file'
+      ? 'pmtiles://${tile.path}'
+      : 'pmtiles://$tile';
   style['glyphs'] =
       '${secureUrl(config.webUrl).origin}/fonts/{fontstack}/{range}.pbf';
   final layers = style['layers'] as List;
