@@ -225,3 +225,19 @@ Verified live against the DEV index and fixed:
 - Regression coverage: `test_search.test_geo_pool_finds_near_address_among_many_same_name_rows`,
   `test_city_name_in_query_*`, `test_reverse_returns_nearest_address_and_locality`,
   `test_http.test_reverse_endpoint`, SDK `reverse` in `sdk_test.dart`.
+
+## PostgreSQL/PostGIS store (ADR 0008)
+
+Setting `MAPS_SEARCH_DSN` switches every endpoint (search, reverse, places, health) to PostgreSQL/PostGIS
+(`services/search/pgstore.py`); unset keeps the SQLite behaviour above. Same row mapping (`build_index.iter_rows`),
+same response shapes, same quotas — parity is tested in `test_pgstore.py` against an ephemeral PostGIS
+container (skipped without Docker/psycopg). Load a fresh database with:
+
+```bash
+python services/search/pgstore.py load "$MAPS_SEARCH_DSN" points.geojsonl
+```
+
+Spatial queries use PostGIS directly (KNN `<->` for reverse, `ST_DWithin` for locality/nearby, GiST for the
+viewport) instead of bbox scans and the in-process settlement grid; full-text stays skeleton-based over a GIN
+`tsvector` so the benchmarked cross-script behaviour is preserved. The container entrypoint skips the SQLite
+download when the DSN is set.
