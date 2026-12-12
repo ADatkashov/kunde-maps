@@ -348,6 +348,55 @@ void main() {
       },
     );
 
+    test(
+      'isochrone and matrix build documented requests and parse replies',
+      () async {
+        final seen = <String, Uri>{};
+        final routing = Routing(
+          clientFor((request) async {
+            seen[request.url.path] = request.url;
+            return _json(switch (request.url.path) {
+              '/v1/isochrone' => {
+                'mode': 'car',
+                'contours': [
+                  {
+                    'minutes': 15,
+                    'geometry': {
+                      'type': 'Polygon',
+                      'coordinates': [
+                        [
+                          [76.89, 43.24],
+                          [76.95, 43.24],
+                          [76.89, 43.24],
+                        ],
+                      ],
+                    },
+                  },
+                ],
+              },
+              _ => {'mode': 'car', 'distance_m': 3664, 'duration_s': 328},
+            });
+          }),
+        );
+        final contours = await routing.isochrone(
+          const GeoPoint(43.2389, 76.8897),
+          [15, 30],
+        );
+        expect(seen['/v1/isochrone']!.queryParameters['minutes'], '15,30');
+        expect(contours.single.minutes, 15);
+        expect(contours.single.rings.single.length, 3);
+        expect(contours.single.rings.single.first.lon, 76.89);
+
+        final matrix = await routing.matrix(
+          const GeoPoint(43.2389, 76.8897),
+          const GeoPoint(43.2366, 76.9251),
+          mode: RouteMode.foot,
+        );
+        expect(seen['/v1/matrix']!.queryParameters['mode'], 'foot');
+        expect((matrix.meters, matrix.seconds), (3664, 328));
+      },
+    );
+
     test('disabled features throw before any request is made', () async {
       var calls = 0;
       final off = clientFor((_) async {

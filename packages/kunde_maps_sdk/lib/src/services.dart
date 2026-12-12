@@ -139,6 +139,38 @@ class Routing {
     ),
   );
 
+  /// Reachability contours around [origin]: "15 minutes by car" areas for coverage and ETA-ring UI.
+  Future<List<IsochroneContour>> isochrone(
+    GeoPoint origin,
+    List<int> minutes, {
+    RouteMode mode = RouteMode.car,
+    String? language,
+  }) async {
+    if (!client.config.features.routing) throw const MapsException('disabled');
+    return client.isochrone(
+      origin,
+      minutes,
+      mode.apiName,
+      language ?? client.config.language,
+    );
+  }
+
+  /// Road distance/time between one pair without steps or geometry (ETA/matrix displays).
+  Future<MatrixResult> matrix(
+    GeoPoint origin,
+    GeoPoint destination, {
+    RouteMode mode = RouteMode.car,
+    String? language,
+  }) async {
+    if (!client.config.features.routing) throw const MapsException('disabled');
+    return client.matrix(
+      origin,
+      destination,
+      mode.apiName,
+      language ?? client.config.language,
+    );
+  }
+
   /// Wakes a sleeping free-tier routing server; safe to call early.
   Future<void> warmUp() => client.warmUp();
 }

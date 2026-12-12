@@ -28,6 +28,39 @@ class MapPlace {
   }
 }
 
+/// One reachability contour: every point reachable within [minutes] from the origin.
+class IsochroneContour {
+  IsochroneContour(this.data)
+    : minutes = (data['minutes'] as num).toInt(),
+      rings = _parseRings(data);
+
+  final Json data;
+  final int minutes;
+
+  /// Polygon rings as [lon, lat] point lists (outer ring first).
+  final List<List<GeoPoint>> rings;
+
+  static List<List<GeoPoint>> _parseRings(Json data) {
+    final geometry = data['geometry'] as Json;
+    final coords = (geometry['coordinates'] as List).cast<List>();
+    return [
+      for (final ring in coords)
+        [
+          for (final p in ring.cast<List>())
+            GeoPoint.parse(p[1], p[0]),
+        ],
+    ];
+  }
+}
+
+/// One-pair road distance/time without narrative (matrix query).
+class MatrixResult {
+  const MatrixResult({required this.meters, required this.seconds});
+
+  final int meters;
+  final int seconds;
+}
+
 class RouteManeuver {
   RouteManeuver(Json data)
     : point = GeoPoint.parse(
