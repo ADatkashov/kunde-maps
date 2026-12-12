@@ -11,12 +11,41 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import places
+import pgstore
 import textnorm
 import addresses
 import apikeys
 from protection import BusyError, ConcurrencyGate, Metrics, TokenBuckets, client_ip, env_int
 
 DB_PATH = Path(os.environ.get("MAPS_SEARCH_DB", "/data/search.sqlite3"))
+# When MAPS_SEARCH_DSN is set the PostgreSQL/PostGIS store (pgstore.py) serves every endpoint and the SQLite
+# file is ignored; unset keeps the original FTS5 behaviour byte-for-byte. The DSN is a secret — never logged.
+SEARCH_DSN = os.environ.get("MAPS_SEARCH_DSN", "")
+_PG_POOL = None
+_PG_POOL_DSN = None
+
+
+def _pg_pool():
+    global _PG_POOL, _PG_POOL_DSN
+    if _PG_POOL is None or _PG_POOL_DSN != SEARCH_DSN:
+        if _PG_POOL is not None:
+            _PG_POOL.close()
+        import psycopg_pool
+        from psycopg.rows import dict_row
+        _PG_POOL = psycopg_pool.ConnectionPool(
+            SEARCH_DSN, min_size=1, max_size=4, kwargs={"connect_timeout": 10, "row_factory": dict_row}, open=True)
+        _PG_POOL_DSN = SEARCH_DSN
+    return _PG_POOL
+
+
+def _index_ready():
+    if SEARCH_DSN:
+        try:
+            with _pg_pool().connection() as conn:
+                return pgstore.ready(conn)
+        except Exception:
+            return False
+    return DB_PATH.is_file()
 PORT = int(os.environ.get("PORT", "8081"))
 DEFAULT_LIMIT = 10
 MAX_RESULTS = 20
@@ -281,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
             raw_path = self.path
         parsed = urlparse(raw_path)
         if parsed.path == "/health":
-            ready = DB_PATH.is_file()
+            ready = _index_ready()
             self.reply(200 if ready else 503, {"status": "ok" if ready else "not_ready", "index_ready": ready})
             return "health"
         if parsed.path == "/metrics":
@@ -317,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
         if is_places:
             self._places(parsed)
             return route
-        if not DB_PATH.is_file():
+        if not SEARCH_DSN and not DB_PATH.is_file():
             self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
             return "search"
         params = parse_qs(parsed.query)
@@ -344,7 +373,11 @@ class Handler(BaseHTTPRequestHandler):
                 return "search"
         try:
             with GATE:
-                results = search(DB_PATH, query, int(raw_limit), lang, center)
+                if SEARCH_DSN:
+                    with _pg_pool().connection() as conn:
+                        results = pgstore.search(conn, query, int(raw_limit), lang, center)
+                else:
+                    results = search(DB_PATH, query, int(raw_limit), lang, center)
             if not results:
                 METRICS.incr("empty_results")
             self.reply(200, {"results": results})
@@ -353,11 +386,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {"error": "busy"}, {"Retry-After": "1"})
         except sqlite3.Error:
             self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
+        except Exception as error:  # PostgreSQL/driver failure: same honest 503, class name only (never the DSN)
+            print(json.dumps({"route": "search", "pg_error": type(error).__name__}), flush=True)
+            self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
         return "search"
 
     def _reverse(self, parsed):
         """Reverse geocoding: the nearest indexed address to a point. Same quotas/protection as search."""
-        if not DB_PATH.is_file():
+        if not SEARCH_DSN and not DB_PATH.is_file():
             self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
             return
         params = parse_qs(parsed.query)
@@ -376,12 +412,20 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             with GATE:
-                place = reverse(DB_PATH, lat, lon, lang)
+                if SEARCH_DSN:
+                    with _pg_pool().connection() as conn:
+                        place = pgstore.reverse(conn, lat, lon, lang)
+                else:
+                    place = reverse(DB_PATH, lat, lon, lang)
         except BusyError:
             METRICS.incr("busy")
             self.reply(503, {"error": "busy"}, {"Retry-After": "1"})
             return
         except sqlite3.Error:
+            self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
+            return
+        except Exception as error:  # PostgreSQL/driver failure: same honest 503, class name only
+            print(json.dumps({"route": "reverse", "pg_error": type(error).__name__}), flush=True)
             self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
             return
         if place is None:
@@ -389,55 +433,66 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply(200, {"place": place})
 
+    def _places_dispatch(self, store, connection, parsed, first):
+        """One parameter contract for both stores: `places` (SQLite) or `pgstore` (PostgreSQL/PostGIS)."""
+        if parsed.path == "/v1/categories":
+            self.reply(200, {"categories": store.category_info(connection), "attribution": places.ATTRIBUTION})
+        elif parsed.path.startswith("/v1/places/"):
+            place = store.by_id(connection, parsed.path[len("/v1/places/"):])
+            if place is None:
+                self.reply(404, {"error": "place_not_found"})
+            else:
+                self.reply(200, {"place": place, "attribution": places.ATTRIBUTION})
+        else:
+            cats = places.parse_categories(first("category"))
+            limit = places.parse_limit(first("limit"))
+            if first("bbox") is not None:
+                box = places.parse_bbox(first("bbox"))
+                center = None
+                if first("lat") is not None or first("lon") is not None:
+                    center = (places.parse_float(first("lat"), "lat", -90, 90), places.parse_float(first("lon"), "lon", -180, 180))
+                results, truncated = store.in_viewport(connection, box, cats, limit, center)
+            elif first("lat") is not None and first("lon") is not None:
+                lat, lon = places.parse_float(first("lat"), "lat", -90, 90), places.parse_float(first("lon"), "lon", -180, 180)
+                radius = places.DEFAULT_RADIUS_M
+                if first("radius") is not None:
+                    radius = int(places.parse_float(first("radius"), "radius", 50, places.MAX_RADIUS_M))
+                results, truncated = store.nearby(connection, lat, lon, radius, cats, limit)
+            else:
+                raise places.ParamError("bbox_or_lat_lon_required")
+            self.reply(200, {"places": results, "count": len(results), "truncated": truncated, "attribution": places.ATTRIBUTION})
+
     def _places(self, parsed):
         """Places API (index schema v3): viewport, nearby, details, categories. Parameters are validated, never logged."""
-        if not DB_PATH.is_file():
+        if not SEARCH_DSN and not DB_PATH.is_file():
             self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
             return
         params = parse_qs(parsed.query)
         first = lambda name: params.get(name, [None])[0]
         try:
-            connection = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
-            connection.row_factory = sqlite3.Row
-            try:
-                if _schema_version(connection) < 3:
-                    self.reply(503, {"error": "places_unavailable"})
-                    return
-                with GATE:
-                    if parsed.path == "/v1/categories":
-                        self.reply(200, {"categories": places.category_info(connection), "attribution": places.ATTRIBUTION})
-                    elif parsed.path.startswith("/v1/places/"):
-                        place = places.by_id(connection, parsed.path[len("/v1/places/"):])
-                        if place is None:
-                            self.reply(404, {"error": "place_not_found"})
-                        else:
-                            self.reply(200, {"place": place, "attribution": places.ATTRIBUTION})
-                    else:
-                        cats = places.parse_categories(first("category"))
-                        limit = places.parse_limit(first("limit"))
-                        if first("bbox") is not None:
-                            box = places.parse_bbox(first("bbox"))
-                            center = None
-                            if first("lat") is not None or first("lon") is not None:
-                                center = (places.parse_float(first("lat"), "lat", -90, 90), places.parse_float(first("lon"), "lon", -180, 180))
-                            results, truncated = places.in_viewport(connection, box, cats, limit, center)
-                        elif first("lat") is not None and first("lon") is not None:
-                            lat, lon = places.parse_float(first("lat"), "lat", -90, 90), places.parse_float(first("lon"), "lon", -180, 180)
-                            radius = places.DEFAULT_RADIUS_M
-                            if first("radius") is not None:
-                                radius = int(places.parse_float(first("radius"), "radius", 50, places.MAX_RADIUS_M))
-                            results, truncated = places.nearby(connection, lat, lon, radius, cats, limit)
-                        else:
-                            raise places.ParamError("bbox_or_lat_lon_required")
-                        self.reply(200, {"places": results, "count": len(results), "truncated": truncated, "attribution": places.ATTRIBUTION})
-            finally:
-                connection.close()
+            with GATE:
+                if SEARCH_DSN:
+                    with _pg_pool().connection() as conn:
+                        self._places_dispatch(pgstore, conn, parsed, first)
+                else:
+                    connection = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+                    connection.row_factory = sqlite3.Row
+                    try:
+                        if _schema_version(connection) < 3:
+                            self.reply(503, {"error": "places_unavailable"})
+                            return
+                        self._places_dispatch(places, connection, parsed, first)
+                    finally:
+                        connection.close()
         except places.ParamError as error:
             self.reply(400, {"error": str(error)})
         except BusyError:
             METRICS.incr("busy")
             self.reply(503, {"error": "busy"}, {"Retry-After": "1"})
         except sqlite3.Error:
+            self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
+        except Exception as error:  # PostgreSQL/driver failure: same honest 503, class name only
+            print(json.dumps({"route": "places", "pg_error": type(error).__name__}), flush=True)
             self.reply(503, {"error": "index_unavailable"}, {"Retry-After": "5"})
 
     def _metrics(self):
@@ -446,7 +501,7 @@ class Handler(BaseHTTPRequestHandler):
         elif not self._authorized():
             self.reply(401, {"error": "unauthorized"}, {"WWW-Authenticate": "Bearer"})
         else:
-            body = METRICS.render({"rate_limit_keys": LIMITER.size(), "index_ready": int(DB_PATH.is_file())}).encode()
+            body = METRICS.render({"rate_limit_keys": LIMITER.size(), "index_ready": int(_index_ready())}).encode()
             self.reply_raw(200, body, "text/plain; version=0.0.4; charset=utf-8")
 
     def _authorized(self):
