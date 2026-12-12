@@ -378,14 +378,9 @@ void main() {
         expect(place?.data['locality'], 'Алматы');
 
         final missing = PlaceSearch(
-          clientFor(
-            (_) async => _json({'error': 'address_not_found'}, 404),
-          ),
+          clientFor((_) async => _json({'error': 'address_not_found'}, 404)),
         );
-        expect(
-          await missing.reverse(const GeoPoint(0, 0)),
-          isNull,
-        );
+        expect(await missing.reverse(const GeoPoint(0, 0)), isNull);
       },
     );
 
