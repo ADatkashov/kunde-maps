@@ -55,6 +55,58 @@ def osm_code(value):
     return OSM_PREFIX.get(kind, "") + number if OSM_PREFIX.get(kind) and number.isdigit() else ""
 
 
+def iter_rows(source):
+    """One normalised index row per usable feature — the single mapping both stores (SQLite FTS5, PostgreSQL/PostGIS
+    in pgstore.py) consume, so the two backends can never drift apart in what a row means."""
+    for feature in features(source):
+        if feature.get("type") != "Feature":
+            continue
+        geometry = feature.get("geometry") or {}
+        if geometry.get("type") != "Point":
+            continue
+        coords = geometry.get("coordinates") or []
+        if len(coords) < 2:
+            continue
+        lon, lat = coords[:2]
+        if not isinstance(lon, (int, float)) or not isinstance(lat, (int, float)):
+            continue
+        if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+            continue
+        p = feature.get("properties") or {}
+        street = str(p.get("addr:street") or "").strip()
+        number = str(p.get("addr:housenumber") or "").strip()
+        ru = str(p.get("name:ru") or "")
+        kk = str(p.get("name:kk") or "")
+        en = str(p.get("name:en") or "")
+        category, subtype = categories.categorize(p)
+        name = str(p.get("name") or ru or kk or en or (street + " " + number).strip()).strip()
+        if not name and category not in categories.NAMELESS_OK:
+            continue
+        alt = "; ".join(v for v in (str(p.get(tag) or "").strip() for tag in ALT_TAGS) if v)
+        kind = str(p.get("amenity") or p.get("shop") or p.get("place") or p.get("tourism") or p.get("leisure") or "address")
+        capital = str(p.get("capital") or "") in ("yes", "4", "2", "3")
+        importance = textnorm.importance(kind, p.get("population"), capital)
+        address_text = " ".join(part for part in [street, number] if part)
+        full_address = categories.address_from(p)
+        phone = categories.clean_phone(p.get("phone") or p.get("contact:phone") or p.get("mobile"))
+        website = categories.clean_website(p.get("website") or p.get("contact:website") or p.get("url"))
+        hours = categories.clean_hours(p.get("opening_hours"))
+        brand = str(p.get("brand") or p.get("operator") or "").strip()[:80]
+        score = categories.quality(name, full_address, phone, website, hours, brand) if category else 0
+        # addr:city joins the skeleton so 'Сатпаева 24 Алматы' matches the Almaty row instead of nothing
+        # (rows without addr:city still work through the server-side city-token fallback).
+        city_text = str(p.get("addr:city") or "")
+        skel = " ".join(dict.fromkeys(textnorm.skeleton_tokens(" ".join((name, ru, kk, en, alt, brand, address_text, city_text)))))
+        yield {
+            "name": name, "name_ru": ru, "name_kk": kk, "name_en": en, "alt": alt, "kind": kind,
+            "lat": lat, "lon": lon, "importance": importance, "osm_id": osm_code(p.get("osm_id")),
+            "category": category, "subtype": subtype, "address": full_address, "phone": phone,
+            "website": website, "hours": hours, "brand": brand, "quality": score,
+            "street": street, "housenumber": number, "city": city_text,
+            "address_text": address_text, "skel": skel,
+        }
+
+
 def build(source, destination):
     """Build a schema-v3 index: v2 search tables + place attributes, categories and an R-tree for map/nearby queries."""
     destination = Path(destination)
@@ -82,61 +134,29 @@ def build(source, destination):
         """)
         count = 0
         category_counts = {}
-        for feature in features(source):
-            if feature.get("type") != "Feature":
-                continue
-            geometry = feature.get("geometry") or {}
-            if geometry.get("type") != "Point":
-                continue
-            coords = geometry.get("coordinates") or []
-            if len(coords) < 2:
-                continue
-            lon, lat = coords[:2]
-            if not isinstance(lon, (int, float)) or not isinstance(lat, (int, float)):
-                continue
-            if not (-180 <= lon <= 180 and -90 <= lat <= 90):
-                continue
-            p = feature.get("properties") or {}
-            street = str(p.get("addr:street") or "").strip()
-            number = str(p.get("addr:housenumber") or "").strip()
-            ru = str(p.get("name:ru") or "")
-            kk = str(p.get("name:kk") or "")
-            en = str(p.get("name:en") or "")
-            category, subtype = categories.categorize(p)
-            name = str(p.get("name") or ru or kk or en or (street + " " + number).strip()).strip()
-            if not name and category not in categories.NAMELESS_OK:
-                continue
-            alt = "; ".join(v for v in (str(p.get(tag) or "").strip() for tag in ALT_TAGS) if v)
-            kind = str(p.get("amenity") or p.get("shop") or p.get("place") or p.get("tourism") or p.get("leisure") or "address")
-            capital = str(p.get("capital") or "") in ("yes", "4", "2", "3")
-            importance = textnorm.importance(kind, p.get("population"), capital)
-            address_text = " ".join(part for part in [street, number] if part)
-            full_address = categories.address_from(p)
-            phone = categories.clean_phone(p.get("phone") or p.get("contact:phone") or p.get("mobile"))
-            website = categories.clean_website(p.get("website") or p.get("contact:website") or p.get("url"))
-            hours = categories.clean_hours(p.get("opening_hours"))
-            brand = str(p.get("brand") or p.get("operator") or "").strip()[:80]
-            score = categories.quality(name, full_address, phone, website, hours, brand) if category else 0
+        for row in iter_rows(source):
             cursor = db.execute(
                 "INSERT INTO places(name,name_ru,name_kk,name_en,alt,kind,lat,lon,importance,osm_id,category,subtype,address,phone,website,hours,brand,quality)"
                 " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (name, ru, kk, en, alt, kind, lat, lon, importance, osm_code(p.get("osm_id")), category, subtype,
-                 full_address, phone, website, hours, brand, score),
+                (row["name"], row["name_ru"], row["name_kk"], row["name_en"], row["alt"], row["kind"],
+                 row["lat"], row["lon"], row["importance"], row["osm_id"], row["category"], row["subtype"],
+                 row["address"], row["phone"], row["website"], row["hours"], row["brand"], row["quality"]),
             )
-            skel = " ".join(dict.fromkeys(textnorm.skeleton_tokens(" ".join((name, ru, kk, en, alt, brand, address_text)))))
-            if skel:
+            if row["skel"]:
                 db.execute(
                     "INSERT INTO places_fts(rowid,name,name_ru,name_kk,name_en,alt,skel,address) VALUES(?,?,?,?,?,?,?,?)",
-                    (cursor.lastrowid, name, ru, kk, en, alt, skel, address_text),
+                    (cursor.lastrowid, row["name"], row["name_ru"], row["name_kk"], row["name_en"], row["alt"],
+                     row["skel"], row["address_text"]),
                 )
-            if category:
+            if row["category"]:
                 db.execute("INSERT INTO places_rtree(id,min_lat,max_lat,min_lon,max_lon) VALUES(?,?,?,?,?)",
-                           (cursor.lastrowid, lat, lat, lon, lon))
-                category_counts[category] = category_counts.get(category, 0) + 1
+                           (cursor.lastrowid, row["lat"], row["lat"], row["lon"], row["lon"]))
+                category_counts[row["category"]] = category_counts.get(row["category"], 0) + 1
             count += 1
             if count % 10000 == 0:
                 db.commit()
         db.execute("CREATE INDEX places_osm_id ON places(osm_id) WHERE osm_id != ''")
+        db.execute("CREATE INDEX places_latlon ON places(lat, lon)")  # reverse geocoding bbox lookups
         db.execute("INSERT INTO meta(key,value) VALUES('schema_version',?)", (SCHEMA_VERSION,))
         db.execute("INSERT INTO meta(key,value) VALUES('rows',?)", (str(count),))
         db.execute("INSERT INTO meta(key,value) VALUES('category_counts',?)", (json.dumps(category_counts, sort_keys=True),))

@@ -45,6 +45,18 @@ class PlaceSearch {
     );
   }
 
+  /// The address at [point] (e.g. a picked pin), or null when nothing is
+  /// indexed there. A 404 is a normal answer here, not a failure.
+  Future<MapPlace?> reverse(GeoPoint point, {String? language}) async {
+    _require();
+    try {
+      return await client.reverse(point, language ?? client.config.language);
+    } on MapsException catch (error) {
+      if (error.kind == MapsErrorKind.notFound) return null;
+      rethrow;
+    }
+  }
+
   Future<List<MapPlace>> nearby(GeoPoint center, {String? category}) async {
     _require();
     return client.nearby(center, category);
@@ -138,6 +150,38 @@ class Routing {
       onSlow: onSlow,
     ),
   );
+
+  /// Reachability contours around [origin]: "15 minutes by car" areas for coverage and ETA-ring UI.
+  Future<List<IsochroneContour>> isochrone(
+    GeoPoint origin,
+    List<int> minutes, {
+    RouteMode mode = RouteMode.car,
+    String? language,
+  }) async {
+    if (!client.config.features.routing) throw const MapsException('disabled');
+    return client.isochrone(
+      origin,
+      minutes,
+      mode.apiName,
+      language ?? client.config.language,
+    );
+  }
+
+  /// Road distance/time between one pair without steps or geometry (ETA/matrix displays).
+  Future<MatrixResult> matrix(
+    GeoPoint origin,
+    GeoPoint destination, {
+    RouteMode mode = RouteMode.car,
+    String? language,
+  }) async {
+    if (!client.config.features.routing) throw const MapsException('disabled');
+    return client.matrix(
+      origin,
+      destination,
+      mode.apiName,
+      language ?? client.config.language,
+    );
+  }
 
   /// Wakes a sleeping free-tier routing server; safe to call early.
   Future<void> warmUp() => client.warmUp();

@@ -84,8 +84,8 @@ def haversine_m(a, b):
     return 2 * 6371008.8 * math.asin(min(1.0, math.sqrt(h)))
 
 
-def valhalla_request(payload):
-    request = urllib.request.Request(VALHALLA_URL + "/route", json.dumps(payload).encode(), {"Content-Type": "application/json"})
+def valhalla_request(payload, path="/route"):
+    request = urllib.request.Request(VALHALLA_URL + path, json.dumps(payload).encode(), {"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=VALHALLA_TIMEOUT) as response:
             return json.load(response)
@@ -143,6 +143,67 @@ def route(origin, destination, mode, lang, alternatives=False):
     return result
 
 
+MAX_CONTOURS = 5
+MAX_ISOCHRONE_MINUTES = 120
+
+
+def isochrone(point, minutes, mode):
+    """Reachability polygons from one point (Valhalla /isochrone): how far can be reached within `minutes`."""
+    payload = {"locations": [{"lat": point[0], "lon": point[1]}], "costing": MODES[mode],
+               "contours": [{"time": m} for m in minutes], "polygons": True, "denoise": 0.5}
+    data = valhalla_request(payload, "/isochrone")
+    try:
+        features = data["features"]
+    except (KeyError, TypeError):
+        raise RouteError(502, "routing_unavailable") from None
+    contours = []
+    for feature in features:
+        geometry = feature.get("geometry") or {}
+        idx = (feature.get("properties") or {}).get("contour")
+        value = minutes[idx] if isinstance(idx, int) and 0 <= idx < len(minutes) else None
+        coords = geometry.get("coordinates")
+        if value is None or not coords:
+            continue
+        rings = [[[round(float(lon), 5), round(float(lat), 5)] for lon, lat in ring] for ring in coords]
+        contours.append({"minutes": value, "geometry": {"type": geometry.get("type", "Polygon"), "coordinates": rings}})
+    if not contours:
+        raise RouteError(502, "routing_unavailable")
+    contours.sort(key=lambda c: c["minutes"])
+    return {"mode": mode, "contours": contours, "note": NOTE, "attribution": ATTRIBUTION,
+            "engine": "valhalla", "data_version": DATA_VERSION}
+
+
+def matrix(origin, destination, mode):
+    """Single-pair road distance/time (Valhalla /sources_to_targets) without turn-by-turn narrative."""
+    payload = {"sources": [{"lat": origin[0], "lon": origin[1]}],
+               "targets": [{"lat": destination[0], "lon": destination[1]}], "costing": MODES[mode]}
+    data = valhalla_request(payload, "/sources_to_targets")
+    durations = data.get("durations") or data.get("sources_to_targets")
+    distances = data.get("distances")
+    try:
+        duration = durations[0][0]
+        distance = distances[0][0]
+    except (KeyError, IndexError, TypeError):
+        raise RouteError(502, "routing_unavailable") from None
+    if duration is None or distance is None:  # Valhalla encodes unreachable pairs as null
+        raise RouteError(404, "no_route")
+    return {"mode": mode, "distance_m": round(float(distance) * 1000), "duration_s": round(float(duration)),
+            "note": NOTE, "attribution": ATTRIBUTION, "engine": "valhalla", "data_version": DATA_VERSION}
+
+
+def parse_minutes(value):
+    parts = [p.strip() for p in (value or "").split(",") if p.strip()]
+    if not parts or len(parts) > MAX_CONTOURS:
+        raise RouteError(400, "minutes_must_be_1_to_5_values")
+    try:
+        minutes = [int(p) for p in parts]
+    except ValueError:
+        raise RouteError(400, "minutes_must_be_numbers") from None
+    if any(not 1 <= m <= MAX_ISOCHRONE_MINUTES for m in minutes):
+        raise RouteError(400, "minutes_must_be_1_to_120")
+    return sorted(dict.fromkeys(minutes))
+
+
 def valhalla_ready():
     try:
         with urllib.request.urlopen(VALHALLA_URL + "/status", timeout=2):
@@ -185,12 +246,18 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.reply_raw(200, METRICS.render().encode(), "text/plain; version=0.0.4")
             return "metrics"
-        if parsed.path != "/v1/route":
+        if parsed.path not in ("/v1/route", "/v1/isochrone", "/v1/matrix"):
             self.reply(404, {"error": "not_found"})
             return "other"
         if not self._admit():
             return "route"
         params = parse_qs(parsed.query)
+        if parsed.path == "/v1/isochrone":
+            return self._isochrone_request(
+                params.get("from", [""])[0], params.get("minutes", [""])[0], params.get("mode", ["car"])[0])
+        if parsed.path == "/v1/matrix":
+            return self._matrix_request(
+                params.get("from", [""])[0], params.get("to", [""])[0], params.get("mode", ["car"])[0])
         return self._route_request(
             params.get("from", [""])[0], params.get("to", [""])[0], params.get("mode", ["car"])[0], params.get("lang", ["ru"])[0],
             params.get("alternatives", ["0"])[0] in ("1", "true"))
@@ -262,6 +329,42 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400, {"error": "invalid_json"})
             return "route"
         return self._route_request(ends[0], ends[1], mode, lang, body.get("alternatives") is True)
+
+    def _checked_mode(self, mode):
+        if mode not in MODES:
+            raise RouteError(400, "mode_must_be_car_foot_or_bike")
+
+    def _isochrone_request(self, origin_text, minutes_text, mode):
+        try:
+            origin = parse_point(origin_text, "from")
+            self._checked_mode(mode)
+            minutes = parse_minutes(minutes_text)
+            with GATE:
+                result = isochrone(origin, minutes, mode)
+            self.reply(200, result)
+        except RouteError as err:
+            self.reply(err.status, {"error": err.code, **err.extra}, {"Retry-After": "5"} if err.status == 502 else None)
+        except BusyError:
+            METRICS.incr("busy")
+            self.reply(503, {"error": "busy"}, {"Retry-After": "1"})
+        return "isochrone"
+
+    def _matrix_request(self, origin_text, destination_text, mode):
+        try:
+            origin = parse_point(origin_text, "from")
+            destination = parse_point(destination_text, "to")
+            self._checked_mode(mode)
+            if haversine_m(origin, destination) < MIN_DISTANCE_M:
+                raise RouteError(400, "points_too_close")
+            with GATE:
+                result = matrix(origin, destination, mode)
+            self.reply(200, result)
+        except RouteError as err:
+            self.reply(err.status, {"error": err.code, **err.extra}, {"Retry-After": "5"} if err.status == 502 else None)
+        except BusyError:
+            METRICS.incr("busy")
+            self.reply(503, {"error": "busy"}, {"Retry-After": "1"})
+        return "matrix"
 
     def _route_request(self, origin_text, destination_text, mode, lang, alternatives):
         try:
