@@ -397,6 +397,42 @@ void main() {
       },
     );
 
+    test(
+      'reverse builds /v1/reverse and parses the place; 404 is null, not a failure',
+      () async {
+        late Uri seen;
+        final api = PlaceSearch(
+          clientFor((request) async {
+            seen = request.url;
+            return _json({
+              'place': {
+                'id': 7,
+                'name': 'Сатпаева 24',
+                'kind': 'address',
+                'lat': 43.2366,
+                'lon': 76.9251,
+                'locality': 'Алматы',
+              },
+            });
+          }),
+        );
+        final place = await api.reverse(
+          const GeoPoint(43.237, 76.9255),
+          language: 'kk',
+        );
+        expect(seen.host, 'search.test');
+        expect(seen.path, '/v1/reverse');
+        expect(seen.queryParameters['lang'], 'kk');
+        expect(place?.point.lat, 43.2366);
+        expect(place?.data['locality'], 'Алматы');
+
+        final missing = PlaceSearch(
+          clientFor((_) async => _json({'error': 'address_not_found'}, 404)),
+        );
+        expect(await missing.reverse(const GeoPoint(0, 0)), isNull);
+      },
+    );
+
     test('disabled features throw before any request is made', () async {
       var calls = 0;
       final off = clientFor((_) async {

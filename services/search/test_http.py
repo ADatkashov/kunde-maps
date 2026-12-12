@@ -13,6 +13,43 @@ from build_index import build
 
 
 class SearchHTTPTest(unittest.TestCase):
+    def test_reverse_endpoint(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "points.geojsonl"
+            records = [
+                {"type": "Feature", "geometry": {"type": "Point", "coordinates": [76.9251, 43.2366]},
+                 "properties": {"addr:street": "Сатпаева", "addr:housenumber": "24"}},
+                {"type": "Feature", "geometry": {"type": "Point", "coordinates": [76.89, 43.25]},
+                 "properties": {"name": "Алматы", "place": "city"}},
+            ]
+            source.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in records), encoding="utf-8")
+            db = Path(folder) / "index.sqlite3"
+            build(source, db)
+            previous = server.DB_PATH
+            server.DB_PATH = db
+            http = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+            worker = threading.Thread(target=http.serve_forever, daemon=True)
+            worker.start()
+            try:
+                base = "http://127.0.0.1:" + str(http.server_port)
+                with urlopen(base + "/v1/reverse?lat=43.2370&lon=76.9255") as response:
+                    place = json.load(response)["place"]
+                    self.assertEqual(place["kind"], "address")
+                    self.assertAlmostEqual(place["lat"], 43.2366, places=3)
+                    self.assertEqual(place.get("locality"), "Алматы")
+                with self.assertRaises(HTTPError) as missing:
+                    urlopen(base + "/v1/reverse?lat=0&lon=0")
+                self.assertEqual(missing.exception.code, 404)
+                for bad in ("lat=999&lon=76.9", "lat=abc&lon=76.9", "lon=76.9", "lat=43.2&lon=76.9&lang=xx"):
+                    with self.assertRaises(HTTPError) as invalid:
+                        urlopen(base + "/v1/reverse?" + bad)
+                    self.assertEqual(invalid.exception.code, 400, bad)
+            finally:
+                http.shutdown()
+                http.server_close()
+                worker.join(timeout=5)
+                server.DB_PATH = previous
+
     def test_api_readiness_and_search(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "points.geojsonl"
