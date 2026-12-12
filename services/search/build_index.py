@@ -123,7 +123,10 @@ def build(source, destination):
                 (name, ru, kk, en, alt, kind, lat, lon, importance, osm_code(p.get("osm_id")), category, subtype,
                  full_address, phone, website, hours, brand, score),
             )
-            skel = " ".join(dict.fromkeys(textnorm.skeleton_tokens(" ".join((name, ru, kk, en, alt, brand, address_text)))))
+            # addr:city joins the skeleton so 'Сатпаева 24 Алматы' matches the Almaty row instead of nothing
+            # (rows without addr:city still work through the server-side city-token fallback).
+            city_text = str(p.get("addr:city") or "")
+            skel = " ".join(dict.fromkeys(textnorm.skeleton_tokens(" ".join((name, ru, kk, en, alt, brand, address_text, city_text)))))
             if skel:
                 db.execute(
                     "INSERT INTO places_fts(rowid,name,name_ru,name_kk,name_en,alt,skel,address) VALUES(?,?,?,?,?,?,?,?)",
@@ -137,6 +140,7 @@ def build(source, destination):
             if count % 10000 == 0:
                 db.commit()
         db.execute("CREATE INDEX places_osm_id ON places(osm_id) WHERE osm_id != ''")
+        db.execute("CREATE INDEX places_latlon ON places(lat, lon)")  # reverse geocoding bbox lookups
         db.execute("INSERT INTO meta(key,value) VALUES('schema_version',?)", (SCHEMA_VERSION,))
         db.execute("INSERT INTO meta(key,value) VALUES('rows',?)", (str(count),))
         db.execute("INSERT INTO meta(key,value) VALUES('category_counts',?)", (json.dumps(category_counts, sort_keys=True),))

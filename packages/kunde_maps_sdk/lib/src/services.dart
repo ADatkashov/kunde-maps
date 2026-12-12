@@ -45,6 +45,18 @@ class PlaceSearch {
     );
   }
 
+  /// The address at [point] (e.g. a picked pin), or null when nothing is
+  /// indexed there. A 404 is a normal answer here, not a failure.
+  Future<MapPlace?> reverse(GeoPoint point, {String? language}) async {
+    _require();
+    try {
+      return await client.reverse(point, language ?? client.config.language);
+    } on MapsException catch (error) {
+      if (error.kind == MapsErrorKind.notFound) return null;
+      rethrow;
+    }
+  }
+
   Future<List<MapPlace>> nearby(GeoPoint center, {String? category}) async {
     _require();
     return client.nearby(center, category);
