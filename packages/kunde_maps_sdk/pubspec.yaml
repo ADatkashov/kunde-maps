@@ -3,7 +3,7 @@ description: >-
   KUNDE Maps SDK: map view, place search, location picker, geolocation,
   routing, route preview, navigation, ETA, markers and camera control for the
   KUNDE ecosystem. Contains no Taxi, Delivery or other business logic.
-version: 0.2.1
+version: 0.3.0
 publish_to: none
 
 environment:
@@ -13,6 +13,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  audioplayers: ^6.5.0
   flutter_tts: 4.2.5
   geolocator: ^14.0.0
   http: ^1.2.2
@@ -30,3 +31,4 @@ flutter:
   assets:
     - assets/style.json
     - assets/style-dark.json
+    - assets/voice/kk/

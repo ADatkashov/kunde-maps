@@ -31,7 +31,7 @@ class NavigationController extends ChangeNotifier {
   }) : progress = RouteProgress(route, mode),
        // ignore: prefer_initializing_formals
        _location = location,
-       _voice = voiceGuide ?? TtsVoiceGuide(),
+       _voice = voiceGuide ?? BundledClipVoiceGuide(),
        // ignore: prefer_initializing_formals
        _clock = clock;
 
@@ -148,7 +148,9 @@ class NavigationController extends ChangeNotifier {
             _speak(
               prompt == 35
                   ? text
-                  : '${strings('in')} $distance ${strings('m')}, $text',
+                  : strings(
+                      'inMeters',
+                    ).replaceAll('{d}', '$distance').replaceAll('{a}', text),
             ),
           );
         }

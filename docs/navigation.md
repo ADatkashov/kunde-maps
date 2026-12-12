@@ -117,6 +117,14 @@ Phase 6 native clients reuse the same contracts: Routing API replies (geometry +
 specification for a Dart port; background location via Android foreground service / iOS `allowsBackgroundLocationUpdates`; on-device matching (same
 algorithm), optional Valhalla `trace_attributes` for snapping; voice prompts via platform TTS.
 
+**Kazakh voice (SDK, 0.3.0):** most devices have no `kk-KZ` system voice (iOS ships none; Android voices are
+per-device downloads), so platform TTS alone left Kazakh navigation silent while RU/EN spoke. The SDK now
+defaults to `BundledClipVoiceGuide`: system TTS first where a kk voice exists, otherwise bundled kk clips for
+the finite prompt set (8 actions + spelled-out distances), generated with the espeak-ng `kk` voice by
+`packages/kunde_maps_sdk/tool/generate_kk_voice.sh` — robotic but intelligible, replaceable by studio
+recordings under the same filenames. The kk distance template also now reads naturally
+("300 метрден кейін, оңға бұрылыңыз"). Web navigation voice remains browser-dependent and unchanged.
+
 ## Testing guide
 
 | What | Command | Proves |
