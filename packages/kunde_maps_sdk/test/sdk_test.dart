@@ -73,6 +73,19 @@ class _FakeLocation implements LocationSource {
   }) => fixes.stream;
 }
 
+/// System TTS without a voice for the language (the common kk case on phones).
+class _UnavailableVoice implements VoiceGuide {
+  @override
+  Future<bool> speak(
+    String language,
+    String text,
+    bool Function() active,
+  ) async => false;
+
+  @override
+  Future<void> stop() async {}
+}
+
 class _FakeVoice implements VoiceGuide {
   final spoken = <String>[];
 
@@ -344,6 +357,49 @@ void main() {
         expect(
           preview.eta(DateTime(2026)).arrival.isAfter(DateTime(2026)),
           isTrue,
+        );
+      },
+    );
+
+    test(
+      'kazakh prompts compose clips: action, distance spelling, unknown text',
+      () async {
+        expect(kkClipsFor('Оңға бұрылыңыз'), ['voice/kk/right.mp3']);
+        expect(kkClipsFor('300 метрден кейін, Оңға бұрылыңыз'), [
+          'voice/kk/n3.mp3',
+          'voice/kk/hundred.mp3',
+          'voice/kk/suffix.mp3',
+          'voice/kk/right.mp3',
+        ]);
+        expect(kkClipsFor('120 метрден кейін, Тура жүріңіз'), [
+          'voice/kk/hundred.mp3',
+          'voice/kk/t20.mp3',
+          'voice/kk/suffix.mp3',
+          'voice/kk/straight.mp3',
+        ]);
+        expect(kkNumberClips(1000), ['voice/kk/thousand.mp3']);
+        expect(kkNumberClips(250), [
+          'voice/kk/n2.mp3',
+          'voice/kk/hundred.mp3',
+          'voice/kk/t50.mp3',
+        ]);
+        expect(kkClipsFor('Какая-то серверная подсказка'), isNull);
+        expect(kkClipsFor('300 метрден кейін, Неизвестное действие'), isNull);
+
+        // The kk distance template puts the distance first (the old concatenation produced "Кейін 300 м").
+        const kk = MapsStrings('kk');
+        expect(
+          kk(
+            'inMeters',
+          ).replaceAll('{d}', '300').replaceAll('{a}', kk('right')),
+          contains('300 метрден кейін, Оңға бұрылыңыз'),
+        );
+
+        // Unknown kk text stays silent through the clip guide when system TTS has no kk voice.
+        final guide = BundledClipVoiceGuide(fallback: _UnavailableVoice());
+        expect(
+          await guide.speak('kk', 'Какая-то серверная подсказка', () => true),
+          isFalse,
         );
       },
     );

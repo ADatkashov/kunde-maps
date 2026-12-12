@@ -43,6 +43,8 @@ class MapsStrings {
     ],
     'm': ['м', 'м', 'm'],
     'in': ['Через', 'Кейін', 'In'],
+    // Full "in N metres, <action>" prompt: word order differs per language (kk puts the distance first).
+    'inMeters': ['Через {d} м, {a}', '{d} метрден кейін, {a}', 'In {d} m, {a}'],
     'straight': ['Продолжайте прямо', 'Тура жүріңіз', 'Continue straight'],
     'right': ['Поверните направо', 'Оңға бұрылыңыз', 'Turn right'],
     'left': ['Поверните налево', 'Солға бұрылыңыз', 'Turn left'],
