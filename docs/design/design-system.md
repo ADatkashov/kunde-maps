@@ -1,16 +1,21 @@
 # KUNDE Maps design system v2 (Phase 5.5)
 
 Implemented in `apps/web/ui.css` (tokens + components), `apps/web/shell.css` (layout), `apps/web/nav.css` (navigation HUD), `apps/web/icons.js` (icons).
-Own visual language: dark graphite first, bright blue for actions, green for success. No third-party map-app assets, icons or code. Decisions: ADR 0005.
+Visual language aligned with the ZANGAR design system (`zangar_design` tokens in the ZANGAR repo: warm-paper light
+theme, indigo primary `#3730A3`, radii 12/16/24, Inter-first type stack) so KUNDE Maps and ZANGAR feel like one
+ecosystem; dark graphite surfaces come from the ZANGAR dark tokens. One deliberate deviation: light `--text-2` is
+darkened from ZANGAR's muted `#6B7280` to `#57616B` because the ZANGAR value measures 3.9:1 on the warm
+`--surface-2` and fails this system's AA gate. No third-party map-app assets, icons or code. Decisions: ADR 0005,
+alignment 2026-12-13.
 Before/after screenshots: `docs/design/screenshots/` (`before-*` = Phase 5 DEV, `after-*` = this redesign on DEV).
 
 ## Tokens (contrast-checked in `apps/web/test/contrast.test.js`, WCAG AA 4.5:1 for text, 3:1 for the focus ring)
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
-| `--bg` / `--surface` / `--surface-2` | `#f4f6fa` / `#ffffff` / `#eef1f6` | `#0d1015` / `#161a21` / `#1e232c` | page, cards and sheet, tiles and fields |
-| `--text` / `--text-2` | `#0e1420` / `#4f5d70` | `#f1f4f9` / `#a3adbd` | primary / secondary text |
-| `--primary` + `--on-primary` | `#2563eb` + `#fff` | `#2b66f2` + `#fff` | filled buttons, maneuver banner |
-| `--primary-text` | `#2563eb` | `#7da6ff` | links, active tab, icons on surfaces (the fill colour is too dark for text on dark) |
+| `--bg` / `--surface` / `--surface-2` | `#faf7f2` / `#ffffff` / `#eae6dc` | `#0d0e13` / `#171922` / `#222533` | page, cards and sheet, tiles and fields |
+| `--text` / `--text-2` | `#1a1c1e` / `#57616b` | `#e2e4f7` / `#a8aabc` | primary / secondary text |
+| `--primary` + `--on-primary` | `#3730a3` + `#fff` | `#b8c4ff` + `#2c3b7b` | filled buttons, maneuver banner |
+| `--primary-text` | `#3730a3` | `#b8c4ff` | links, active tab, icons on surfaces (the fill colour is too dark for text on dark) |
 | `--ok` / `--ok-solid` | `#15803d` | `#4ade80` / `#34d399` | open now, success fill |
 | `--danger`, `--warn` | red / amber on tinted backgrounds | same | errors, warnings (4.5:1 pairs) |
 Radii 12 / 18 / 24, touch target 44 px (map tools 48, tabs 58+), shadows `--shadow` / `--shadow-sm`, one easing `--ease`.
