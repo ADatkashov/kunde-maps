@@ -45,10 +45,7 @@ class IsochroneContour {
     final coords = (geometry['coordinates'] as List).cast<List>();
     return [
       for (final ring in coords)
-        [
-          for (final p in ring.cast<List>())
-            GeoPoint.parse(p[1], p[0]),
-        ],
+        [for (final p in ring.cast<List>()) GeoPoint.parse(p[1], p[0])],
     ];
   }
 }
