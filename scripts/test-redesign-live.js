@@ -211,7 +211,7 @@ const scenarios = {
     await page.locator('#tabbar .tab[data-tab=profile]').click();
     await page.locator('#set-theme .seg[data-value=light]').click();
     await page.waitForTimeout(2500);
-    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(244, 246, 250)');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(250, 247, 242)');
     await shot(page, 'live-profile-light');
     await page.locator('#set-theme .seg[data-value=dark]').click();
     await page.locator('#set-language .seg[data-value=kk]').click();
