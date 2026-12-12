@@ -27,6 +27,8 @@ jobs:
           python-version: '3.12'
       - name: Build isolated Search API container
         run: docker build -f infrastructure/search/Dockerfile -t kunde-maps-search:test .
+      - name: Install PostgreSQL driver for the PostGIS store tests
+        run: pip install "psycopg[binary]" psycopg-pool
       - name: Compile Python search modules
         run: python -m compileall -q services/search
       - name: Test search index and API modules

@@ -202,6 +202,61 @@ class MapsClient {
     return placesFrom(payload['results']);
   }
 
+  /// Reachability contours around [origin] for each value in [minutes] (1..120, at most five).
+  Future<List<IsochroneContour>> isochrone(
+    GeoPoint origin,
+    List<int> minutes,
+    String mode,
+    String language,
+  ) async {
+    final payload = await get(
+      endpoint(config.routingUrl, '/v1/isochrone', {
+        'from': origin.query,
+        'minutes': minutes.join(','),
+        'mode': mode,
+        'lang': language,
+      }),
+    );
+    return [
+      for (final item in (payload['contours'] as List).cast<Json>())
+        IsochroneContour(item),
+    ];
+  }
+
+  /// Road distance/time between one pair of points, without turn-by-turn steps.
+  Future<MatrixResult> matrix(
+    GeoPoint origin,
+    GeoPoint destination,
+    String mode,
+    String language,
+  ) async {
+    final payload = await get(
+      endpoint(config.routingUrl, '/v1/matrix', {
+        'from': origin.query,
+        'to': destination.query,
+        'mode': mode,
+        'lang': language,
+      }),
+    );
+    return MatrixResult(
+      meters: (payload['distance_m'] as num).toInt(),
+      seconds: (payload['duration_s'] as num).toInt(),
+    );
+  }
+
+  /// Reverse geocoding: the nearest indexed address to [point], or null when
+  /// the platform knows no address there (404 `address_not_found`).
+  Future<MapPlace?> reverse(GeoPoint point, String language) async {
+    final payload = await get(
+      endpoint(config.searchUrl, '/v1/reverse', {
+        'lat': point.lat.toStringAsFixed(6),
+        'lon': point.lon.toStringAsFixed(6),
+        'lang': language,
+      }),
+    );
+    return MapPlace(payload['place'] as Json);
+  }
+
   Future<List<String>> categories() async {
     final payload = await get(endpoint(config.searchUrl, '/v1/categories'));
     return (payload['categories'] as List)

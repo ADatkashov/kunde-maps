@@ -7,6 +7,14 @@ Engine choice and measurements: `docs/routing-evaluation.md`. Code: `services/ro
 - `GET /v1/route?from=&to=&mode=car|foot|bike&lang=&alternatives=1` (used by the web app; CORS allowlist).
 - `POST /v1/routes` (server-to-server, JSON <= 2 KB): `{"origin":{"lat","lon"},"destination":{"lat","lon"},"mode":"driving|walking|cycling","alternatives":true,"language":"ru"}`;
   same limits, API keys and reply. POST is not CORS-enabled for browsers.
+- `GET /v1/isochrone?from=<lat>,<lon>&minutes=15,30&mode=car|foot|bike` - reachability polygons (Valhalla
+  `/isochrone`): up to 5 contours, 1..120 minutes each; reply `contours[]` (`minutes`, GeoJSON Polygon `geometry`
+  with coordinates rounded to 5 decimals), sorted by `minutes`. Errors: 400 `minutes_must_be_numbers` /
+  `minutes_must_be_1_to_5_values` / `minutes_must_be_1_to_120`, plus the shared point/mode/coverage errors.
+- `GET /v1/matrix?from=&to=&mode=` - one-pair road distance/time without narrative (Valhalla
+  `/sources_to_targets`): reply `distance_m`, `duration_s`; 404 `no_route` when the pair is unreachable
+  (Valhalla encodes it as null). Same quotas/protection as `/v1/route`. The Flutter SDK exposes both as
+  `Routing.isochrone` / `Routing.matrix`.
 
 ## Reply (200)
 `mode`, `distance_m`, `duration_s`, `geometry` (GeoJSON LineString `[lon,lat]`, simplified to ~4 m: a 20 km route is ~100 points), `bbox`,

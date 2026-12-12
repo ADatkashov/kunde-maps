@@ -54,7 +54,15 @@ class Stub(BaseHTTPRequestHandler):
             status, payload = 500, {"error": "boom"}
         elif Stub.mode == "garbage":
             payload = {"trip": {}}
-        if Stub.mode == "ok" and body.get("alternates"):
+        if Stub.mode == "ok" and self.path.endswith("/isochrone"):
+            ring = [[76.89, 43.24], [76.95, 43.24], [76.95, 43.27], [76.89, 43.27], [76.89, 43.24]]
+            payload = {"type": "FeatureCollection", "features": [
+                {"type": "Feature", "properties": {"contour": 1}, "geometry": {"type": "Polygon", "coordinates": [ring]}},
+                {"type": "Feature", "properties": {"contour": 0}, "geometry": {"type": "Polygon", "coordinates": [ring]}}]}
+        elif Stub.mode == "ok" and self.path.endswith("/sources_to_targets"):
+            payload = {"sources": [{"lon": 76.9456, "lat": 43.238}], "targets": [{"lon": 76.9567, "lat": 43.261}],
+                       "durations": [[312.4]], "distances": [[3.51]]}
+        elif Stub.mode == "ok" and body.get("alternates"):
             alt = json.loads(json.dumps(STUB_RESPONSE))
             alt["trip"]["summary"] = {"length": 4.2, "time": 400.0}
             payload = {**STUB_RESPONSE, "alternates": [alt][: body["alternates"]]}
@@ -91,6 +99,30 @@ class RoutingApiTest(unittest.TestCase):
             return err.code, json.load(err), err.headers
 
     GOOD = "/v1/route?from=43.2380,76.9456&to=43.2610,76.9567"
+
+    def test_isochrone_returns_sorted_contours(self):
+        status, body, _ = self.get("/v1/isochrone?from=43.2380,76.9456&minutes=30,15&mode=car")
+        self.assertEqual(status, 200)
+        self.assertEqual([c["minutes"] for c in body["contours"]], [15, 30])
+        self.assertEqual(body["contours"][0]["geometry"]["type"], "Polygon")
+        self.assertEqual(Stub.last_request["contours"], [{"time": 15}, {"time": 30}])
+        self.assertEqual(Stub.last_request["costing"], "auto")
+
+    def test_isochrone_rejects_bad_minutes_and_mode(self):
+        for query, code in (("minutes=0", "minutes_must_be_1_to_120"), ("minutes=abc", "minutes_must_be_numbers"),
+                            ("minutes=1,2,3,4,5,6", "minutes_must_be_1_to_5_values")):
+            status, body, _ = self.get("/v1/isochrone?from=43.2380,76.9456&" + query)
+            self.assertEqual((status, body["error"]), (400, code), query)
+        status, body, _ = self.get("/v1/isochrone?from=43.2380,76.9456&minutes=15&mode=plane")
+        self.assertEqual((status, body["error"]), (400, "mode_must_be_car_foot_or_bike"))
+
+    def test_matrix_returns_single_pair_times(self):
+        status, body, _ = self.get("/v1/matrix?from=43.2380,76.9456&to=43.2610,76.9567&mode=foot")
+        self.assertEqual(status, 200)
+        self.assertEqual((body["distance_m"], body["duration_s"]), (3510, 312))
+        self.assertEqual(Stub.last_request["costing"], "pedestrian")
+        status, body, _ = self.get("/v1/matrix?from=43.2380,76.9456&to=43.2610,76.9567&mode=plane")
+        self.assertEqual(status, 400)
 
     def test_route_reply_is_normalized_and_simplified(self):
         status, body, headers = self.get(self.GOOD + "&mode=bike&lang=en")
