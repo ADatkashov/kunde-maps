@@ -4,6 +4,7 @@ import 'dart:io';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' as flutter_material;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
@@ -401,6 +402,34 @@ void main() {
           await guide.speak('kk', 'Какая-то серверная подсказка', () => true),
           isFalse,
         );
+      },
+    );
+
+    test('kk clips are bundled assets a host app can actually load', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      for (final clip in [
+        ...kkActionClips.values.map((a) => 'voice/kk/$a.mp3'),
+        'voice/kk/suffix.mp3',
+        'voice/kk/n3.mp3',
+        'voice/kk/hundred.mp3',
+        'voice/kk/t20.mp3',
+      ]) {
+        final data = await rootBundle.load(
+          'packages/kunde_maps_sdk/assets/$clip',
+        );
+        expect(data.lengthInBytes, greaterThan(1000), reason: clip);
+      }
+    });
+
+    test(
+      'kk known text falls back to system TTS when clip playback is unavailable',
+      () async {
+        // No binding here: rootBundle/clip playback fails in a plain test, which is exactly the
+        // device-failure path — the guide must then defer to TTS instead of staying silent.
+        final fallback = _FakeVoice();
+        final guide = BundledClipVoiceGuide(fallback: fallback);
+        expect(await guide.speak('kk', 'Оңға бұрылыңыз', () => true), isTrue);
+        expect(fallback.spoken, ['Оңға бұрылыңыз']);
       },
     );
 
