@@ -80,7 +80,10 @@ void routeJourney(IntegrationTestWidgetsFlutterBinding binding) {
         'voice': false,
       });
 
-      Future<void> until(Finder target, {int seconds = 45}) async {
+      // 120 s default: live Render Free calls in this journey cold-start at 30-60 s each; the old 45 s
+      // budget flaked on slow simulator/emulator runners (iOS run on #54: widget never appeared in 45 s
+      // while the same journey passed on retry-warm services). Assertions unchanged.
+      Future<void> until(Finder target, {int seconds = 120}) async {
         final deadline = DateTime.now().add(Duration(seconds: seconds));
         while (target.evaluate().isEmpty && DateTime.now().isBefore(deadline)) {
           await tester.pump(const Duration(milliseconds: 300));
@@ -188,7 +191,7 @@ void routeJourney(IntegrationTestWidgetsFlutterBinding binding) {
         locations.fix(43.2393, 76.945);
         await tester.pump(const Duration(milliseconds: 1100));
       }
-      final rerouteDeadline = DateTime.now().add(const Duration(seconds: 45));
+      final rerouteDeadline = DateTime.now().add(const Duration(seconds: 120));
       while (identical(session.progress.route, original) &&
           DateTime.now().isBefore(rerouteDeadline)) {
         await tester.pump(const Duration(milliseconds: 300));
