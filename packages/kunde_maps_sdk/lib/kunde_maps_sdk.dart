@@ -31,6 +31,7 @@ export 'src/material_scope.dart' show MapsAppearance, MapsAppearanceScope;
 export 'src/models.dart';
 export 'src/navigation.dart';
 export 'src/navigation_view.dart';
+export 'src/offline.dart';
 export 'src/place_search_field.dart';
 export 'src/progress.dart';
 export 'src/route_preview.dart';
