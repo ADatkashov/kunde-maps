@@ -80,6 +80,23 @@ jobs:
       - run: flutter build ios --release --no-codesign --no-pub
         env:
           BYPASS_PERMISSION_LOCATION_ALWAYS: '1'
+      # Cold free-tier DEV instances sleep 30-90 s+; wake Search and Routing before the simulator journey
+      # so its live calls start warm (same pre-wake as android-routing-e2e.yml; without it the journey's
+      # search-result wait flakes on slow runners).
+      - name: Wake the real DEV Search and Routing APIs
+        run: |
+          set -euo pipefail
+          for base in https://kunde-maps-search-dev.onrender.com https://kunde-maps-routing-dev.onrender.com; do
+            for i in $(seq 1 12); do
+              code=$(curl -s -o /dev/null -m 60 -w '%{http_code}' "$base/health" || true)
+              echo "$base health attempt $i: $code"
+              [ "$code" = 200 ] && break
+              sleep 10
+            done
+            [ "$code" = 200 ]
+          done
+          curl -fsS -m 90 -G "https://kunde-maps-search-dev.onrender.com/v1/search" --data-urlencode 'q=Абая' --data-urlencode lang=ru --data-urlencode 'lat=43.2389' --data-urlencode 'lon=76.9457' -o /tmp/ios-wake-search.json
+          curl -fsS -m 90 -G "https://kunde-maps-routing-dev.onrender.com/v1/route" --data-urlencode 'from=43.238194,76.94498' --data-urlencode 'to=43.2555,76.955326' --data-urlencode mode=car --data-urlencode lang=ru -o /tmp/ios-wake-route.json
       - name: Verify native rendering on an available iPhone simulator
         env:
           BYPASS_PERMISSION_LOCATION_ALWAYS: '1'

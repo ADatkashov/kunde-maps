@@ -109,8 +109,9 @@ List<String> kkNumberClips(int n) {
   return clips;
 }
 
-/// System TTS first (every `kk-KZ` voice the device really has), bundled kk clips when it has none —
-/// which is most phones: iOS ships no Kazakh voice at all and Android voices must be downloaded per device.
+/// Bundled kk clips first for Kazakh, system TTS as the fallback. (The reverse order proved silent in the
+/// field: Android can report `kk-KZ` as available while no kk voice data is downloaded, and flutter_tts then
+/// completes "successfully" with no audio — so availability alone must never gate the clips.)
 class BundledClipVoiceGuide implements VoiceGuide {
   BundledClipVoiceGuide({VoiceGuide? fallback, AudioPlayer? player})
     : _fallback = fallback ?? TtsVoiceGuide(),
@@ -130,10 +131,15 @@ class BundledClipVoiceGuide implements VoiceGuide {
     String text,
     bool Function() active,
   ) async {
-    if (await _fallback.speak(language, text, active)) return true;
-    if (language != 'kk') return false;
-    final clips = kkClipsFor(text);
-    if (clips == null) return false;
+    if (language == 'kk') {
+      final clips = kkClipsFor(text);
+      if (clips != null && await _playClips(clips, active)) return true;
+      // Unknown/server maneuver text, or clip playback failed: system TTS gets its chance below.
+    }
+    return _fallback.speak(language, text, active);
+  }
+
+  Future<bool> _playClips(List<String> clips, bool Function() active) async {
     for (final clip in clips) {
       if (!active()) {
         return true; // stale prompt dropped on purpose, same contract as TtsVoiceGuide
