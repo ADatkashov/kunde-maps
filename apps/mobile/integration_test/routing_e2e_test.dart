@@ -85,11 +85,14 @@ void main() {
     }
   }
 
+  // 120 s default: every step chains live calls against Render Free services whose cold start alone is
+  // 30-60 s; the old 60 s budget made this suite flake on emulator timeouts rather than product failures
+  // (main run 49047683295: widget wait expired while diagnostics showed 200s from the APIs).
   Future<void> waitUntil(
     WidgetTester tester,
     bool Function() condition,
     String what, {
-    int seconds = 60,
+    int seconds = 120,
   }) async {
     final end = DateTime.now().add(Duration(seconds: seconds));
     while (!condition() && DateTime.now().isBefore(end)) {
@@ -98,7 +101,7 @@ void main() {
     expect(condition(), isTrue, reason: '$what | ${diagnostics.toString()}');
   }
 
-  Future<void> until(WidgetTester tester, Finder finder, {int seconds = 60}) =>
+  Future<void> until(WidgetTester tester, Finder finder, {int seconds = 120}) =>
       waitUntil(
         tester,
         () => finder.evaluate().isNotEmpty,

@@ -24,7 +24,9 @@ jobs:
   routing-e2e:
     name: Android Routing E2E
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Emulator boot + three live-API integration tests: slow runners regularly exceed 45 min (run
+    # 49047683295 was cancelled at the cap while the suite was mid-flight), so the cap is headroom, not slack.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -58,6 +60,18 @@ jobs:
           assert all(46 < x < 88 and 40 < y < 56 for x, y in c), 'coordinate order'
           print('route ok', len(c), d['distance_m'], d['duration_s'])
           PY
+          # Wake the Search API too: the in-emulator flow searches before it routes, and a cold free-tier
+          # instance inside the test budget was one source of widget-wait timeouts (see e2e timeouts fix).
+          search_base=https://kunde-maps-search-dev.onrender.com
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -m 60 -w '%{http_code}' "$search_base/health" || true)
+            echo "search health attempt $i: $code"
+            [ "$code" = 200 ] && break
+            sleep 10
+          done
+          [ "$code" = 200 ]
+          curl -fsS -m 90 -G "$search_base/v1/search" --data-urlencode 'q=Mega Alma-Ata' --data-urlencode lang=en --data-urlencode 'lat=43.2389' --data-urlencode 'lon=76.9457' -o search.json
+          python3 -c "import json; d=json.load(open('search.json')); assert d['results'], d"
       - name: Enable KVM on the runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
