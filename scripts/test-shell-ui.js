@@ -299,7 +299,7 @@ const tests = {
     await page.locator('#set-theme .seg[data-value=dark]').click();
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark');
     const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-    assert.equal(bg, 'rgb(13, 16, 21)', 'dark graphite background');
+    assert.equal(bg, 'rgb(13, 14, 19)', 'dark graphite background (ZANGAR token --bg)');
     await page.locator('#set-theme .seg[data-value=system]').click();
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), undefined);
     assert.equal(await page.evaluate(() => localStorage.getItem('kunde-theme')), null);
@@ -462,7 +462,7 @@ const tests = {
   },
   async 'light theme keeps the same structure and readable colours'(browser) {
     const {page, context} = await openPage(browser, {colorScheme: 'light', storage: {'kunde-theme': 'light'}});
-    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(244, 246, 250)');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(250, 247, 242)');
     assert.equal(await page.locator('#tabbar .tab').count(), 5);
     assert.equal(await page.locator('#quick-actions .qa').count(), 4);
     await context.close();

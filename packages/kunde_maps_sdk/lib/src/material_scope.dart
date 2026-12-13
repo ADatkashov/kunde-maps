@@ -1,11 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 /// Look of the SDK widgets. A host app wraps a subtree in
-/// [MapsAppearanceScope] to match its brand; without it the SDK uses a neutral
-/// blue and the platform brightness.
+/// [MapsAppearanceScope] to match its brand; without it the SDK uses the
+/// ZANGAR-aligned indigo seed and the platform brightness.
 class MapsAppearance {
   const MapsAppearance({
-    this.seedColor = const Color(0xFF2563EB),
+    this.seedColor = const Color(0xFF3730A3),
     this.fontFamily,
     this.dark,
   });

@@ -60,10 +60,11 @@ Future<String> nativeStyle(
     'type': 'geojson',
     'data': routeFeatures(const [], null),
   };
+  // Route colours follow the ZANGAR-aligned primary (see feat/design-zangar-alignment / ui.css tokens).
   for (final (id, selected, color, width) in [
     ('kunde-route-alternatives', false, dark ? '#A3ADBD' : '#737F92', 4),
     ('kunde-route-casing', true, dark ? '#10182B' : '#FFFFFF', 10),
-    (primaryRouteLayerId, true, dark ? '#7DA6FF' : '#2563EB', 6),
+    (primaryRouteLayerId, true, dark ? '#B8C4FF' : '#3730A3', 6),
   ]) {
     (style['layers'] as List).add({
       'id': id,

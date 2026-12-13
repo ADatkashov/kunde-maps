@@ -37,10 +37,10 @@ class _KundeMapsState extends State<KundeMaps> {
     final dark = brightness == Brightness.dark;
     final scheme =
         ColorScheme.fromSeed(
-          seedColor: const Color(0xff2563eb),
+          seedColor: const Color(0xFF3730A3),
           brightness: brightness,
         ).copyWith(
-          primary: Color(dark ? 0xff7da6ff : 0xff2563eb),
+          primary: Color(dark ? 0xFFB8C4FF : 0xFF3730A3),
           onPrimary: Color(dark ? 0xff0d1015 : 0xffffffff),
           surface: Color(dark ? 0xff161a21 : 0xffffffff),
           onSurface: Color(dark ? 0xfff1f4f9 : 0xff0e1420),
@@ -580,9 +580,9 @@ class _MapHomeState extends State<MapHome> {
         _pins.clear();
         final poi = _navigating ? <Place>[] : _results;
         final points = [
-          for (final place in poi) (place.point, '#2563EB', 5.0),
+          for (final place in poi) (place.point, '#3730A3', 5.0),
           if (_selected != null && _tab == 0)
-            (_selected!.point, '#2563EB', 9.0),
+            (_selected!.point, '#3730A3', 9.0),
           if (_origin != null && _tab != 0) (_origin!.point, '#16A34A', 7.0),
           if (_destination != null && _tab != 0)
             (_destination!.point, '#DC2626', 8.0),
@@ -1421,7 +1421,7 @@ class _MapHomeState extends State<MapHome> {
             children: [
               DecoratedBox(
                 decoration: BoxDecoration(
-                  color: const Color(0xff2563eb),
+                  color: const Color(0xFF3730A3),
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: Padding(
@@ -1481,7 +1481,7 @@ class _MapHomeState extends State<MapHome> {
               children: [
                 DecoratedBox(
                   decoration: BoxDecoration(
-                    color: const Color(0xff2563eb),
+                    color: const Color(0xFF3730A3),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: const Padding(

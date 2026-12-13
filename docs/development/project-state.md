@@ -55,3 +55,14 @@ Phase 2 (this update)
   See the [device test record and route checklist](../phase6-physical-android.md).
 
   - **Phase 5.5 shipped (PR #37, main `1b536b2`)**; Render DEV has autoDeploy off, so it was deployed manually (`dep-dc1f7r942hec73a6rrug`, existing free service, no new resources). Verified on the deployed DEV: `scripts/test-redesign-live.js` 8/8 (real tiles, Search/Places/Routing APIs, security headers, GPS simulated) and `scripts/test-navigation-dev.js` all scenarios (full trip with reroute and arrival, 4 viewports/themes/languages, Phase 1-4 regression). Screenshots: `docs/design/screenshots/after-*.png`. Physical Android GPS test: still open.
+
+- **Maps platform hardening + ZANGAR integration (2026-12-13, autonomous session)**: search retrieval made
+  geo-aware (the Almaty house-number row was cut from the importance-ordered pool), city tokens indexed on
+  address rows plus a server-side fallback, and a new `GET /v1/reverse` (PR #48, merged). Search store
+  gained a PostgreSQL/PostGIS backend behind `MAPS_SEARCH_DSN` with SQLite as fallback and parity tests
+  (PR #49, merged; ADR 0008). Routing front gained `/v1/isochrone` and `/v1/matrix` plus SDK bindings
+  (PR #51, merged). In flight, stacked: SDK Kazakh voice clips + grammar fix (#50), offline PMTiles store
+  (#52), ZANGAR design-tokens alignment (#53). ZANGAR consumes this platform as its maps API behind
+  provider interfaces (separate repo, ADR-010 there). Still open: DEV redeploys of merged code (manual,
+  per above), physical-device navigation validation, traffic (needs a real consented GPS fleet), entrances
+  registry and business cabinet (need accounts/moderation design before code).
